@@ -27,6 +27,60 @@ class LeaveType(models.Model):
     def __str__(self):
         return f"{self.name} - {self.company.name}"
 
+class LeaveBalance(models.Model):
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="leave_balances"
+    )
+
+    employee = models.ForeignKey(
+        Staff,
+        on_delete=models.CASCADE,
+        related_name="leave_balances"
+    )
+
+    leave_type = models.ForeignKey(
+        LeaveType,
+        on_delete=models.PROTECT,
+        related_name="leave_balances"
+    )
+
+    year = models.PositiveIntegerField()
+
+    allocated_days = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=0
+    )
+
+    used_days = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=0
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-year", "employee"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["employee", "leave_type", "year"],
+                name="unique_employee_leave_balance_per_year"
+            )
+        ]
+
+    @property
+    def available_days(self):
+        return self.allocated_days - self.used_days
+
+    def __str__(self):
+        return (
+            f"{self.employee.full_name} - "
+            f"{self.leave_type.name} - {self.year}"
+        )
 
 class LeaveRequest(models.Model):
 

@@ -237,6 +237,7 @@ def add_staff(request):
     if err:
         return err
 
+
     if not is_management_user(request.user):
         return Response({"message": "Permission denied. Management access required."}, status=403)
 

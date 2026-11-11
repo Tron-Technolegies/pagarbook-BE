@@ -22,17 +22,27 @@ def validation_error(serializer):
 
 def is_management_user(user):
     """Checks if the user belongs to Management department or has Django staff/superuser privileges."""
+
     if not user or not getattr(user, "is_authenticated", False):
         return False
+
     if not getattr(user, "is_active", True):
         return False
+
     staff = getattr(user, "staff", None)
+
     if staff and not staff.is_active:
         return False
-    is_admin = getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)
+
+    is_admin = (
+        getattr(user, "is_staff", False)
+        or getattr(user, "is_superuser", False)
+    )
+
     if not staff:
         return is_admin
+
     return (
-        staff.department == "Management"
+        (staff.department or "").strip().casefold() == "management"
         or is_admin
     )
