@@ -28,6 +28,7 @@ class DeviceAuthThrottle(AnonRateThrottle):
 @permission_classes([AllowAny])
 @throttle_classes([DeviceAuthThrottle])
 def device_auth(request):
+    client_ip = request.META.get("HTTP_X_FORWARDED_FOR") or request.META.get("REMOTE_ADDR")
     device_id = request.data.get("device_id")
     device_key = request.data.get("device_key")
     # company_id narrows the lookup to a single tenant when two companies
@@ -36,7 +37,14 @@ def device_auth(request):
     # fallback) until all kiosk apps are updated.
     company_id = request.data.get("company_id")
 
+    print(f"========== DEVICE AUTH CALLED ==========")
+    print(f"CLIENT IP: {client_ip}")
+    print(f"CONTENT TYPE: {request.content_type}")
+    print(f"DEVICE ID: {device_id}")
+    print(f"DEVICE KEY RECEIVED: {bool(device_key)}")
+
     if not device_id or not device_key:
+        print(f"AUTH FAILED: Missing device_id or device_key (client_ip={client_ip})")
         return Response({"message": "device_id and device_key are required"}, status=400)
 
     qs = Device.objects.select_related("company").filter(device_id=device_id)
@@ -51,13 +59,17 @@ def device_auth(request):
 
     # Same response for "no such device" and "wrong key" so device IDs can't be enumerated
     if device is None or not device.check_key(device_key):
+        print(f"AUTH FAILED: Invalid credentials for device_id={device_id} (client_ip={client_ip})")
         return Response({"message": "Invalid device credentials"}, status=401)
 
     if not device.is_active or not device.company.is_active:
+        print(f"AUTH FAILED: Device or company inactive for device_id={device_id}")
         return Response({"message": "Device is inactive"}, status=403)
 
     device.last_auth_at = timezone.now()
     device.save(update_fields=["last_auth_at"])
+
+    print(f"AUTH SUCCESS: Device authenticated: {device.device_id} (company={device.company.name})")
 
     return Response({
         "message": "Device authenticated successfully",
@@ -78,6 +90,8 @@ def device_auth(request):
 def device_employees(request):
     company = request.user.company  # always taken from the authenticated device
     staff = Staff.objects.filter(company=company, is_active=True)
+
+    print(f"DEVICE EMPLOYEES: Returning {staff.count()} active employees for device {request.user.device.device_id}")
 
     data = [
         {

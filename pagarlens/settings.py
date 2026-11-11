@@ -28,21 +28,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DEBUG", "True").lower() in ("true", "1", "yes")
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv("SECRET_KEY")
-if not SECRET_KEY:
-    if DEBUG:
-        SECRET_KEY = 'django-insecure-e*5urb7e_r1%r7d*8($-6(b+p(e==g)(ndf8xv%yc&_7!f4-2$'
-    else:
-        raise ImproperlyConfigured("The SECRET_KEY environment variable must be set in production.")
-
-allowed_hosts_raw = os.getenv("ALLOWED_HOSTS", "")
-if allowed_hosts_raw:
-    ALLOWED_HOSTS = [h.strip() for h in allowed_hosts_raw.split(",") if h.strip()]
-elif DEBUG:
-    ALLOWED_HOSTS = ["*"]
-else:
-    ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [
+    '*',
+    'localhost',
+    '127.0.0.1',
+    '10.0.2.2',
+    '192.168.1.100',
+    '192.168.31.20',
+]
 
 
 # Application definition
@@ -193,8 +186,7 @@ REST_FRAMEWORK = {
     ),
 
     "DEFAULT_THROTTLE_RATES": {
-        "device_auth": "10/min",
-        "login": "10/min",
+        "device_auth": "60/min",
     },
 
     "DEFAULT_PAGINATION_CLASS":
