@@ -16,4 +16,15 @@ urlpatterns = [
     path('manage/leave_requests/', views.manage_leave_requests, name='manage-leave-requests'),
     path('leave_requests/approve/<int:pk>/', views.approve_leave_request, name='leave-request-approve'),
     path('leave_requests/reject/<int:pk>/', views.reject_leave_request, name='leave-request-reject'),
+
+    # PHASE 1 - LEAVE POLICY
+    path("policies/",views.leave_policies,name="leave-policies"),
+    path("policies/<int:pk>/",views.leave_policy_detail,name="leave-policy-detail"),
+
+    # PHASE 1 - LEAVE BALANCE
+    path("balances/my/",views.my_leave_balances,name="my-leave-balances"),
+    path("balances/",views.manage_leave_balances,name="manage-leave-balances"),
+    path("balances/initialize/",views.initialize_leave_balance,name="initialize-leave-balance"),
+    path("balances/<int:pk>/customize/",views.customize_leave_balance,name="customize-leave-balance"),
+
 ]

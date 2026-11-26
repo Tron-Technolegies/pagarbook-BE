@@ -8,6 +8,7 @@ from rest_framework.decorators import (
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import SimpleRateThrottle
 
 from authentication.models import Staff
 from .device_auth import (
@@ -104,3 +105,48 @@ def device_employees(request):
         for s in staff
     ]
     return Response({"count": len(data), "employees": data})
+
+
+class AdminPinThrottle(SimpleRateThrottle):
+    scope = "admin_pin"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": request.user.device.pk,
+        }
+
+
+@api_view(["POST"])
+@authentication_classes([DeviceAuthentication])
+@permission_classes([IsDevice])
+@throttle_classes([AdminPinThrottle])
+def verify_admin_pin(request):
+    device = request.user.device
+    pin = request.data.get("pin")
+
+    if not device.admin_pin_hash:
+        return Response({
+            "message": "Admin PIN is not configured."
+        }, status=409)
+
+    if (
+        not isinstance(pin, str)
+        or len(pin) != 6
+        or not pin.isascii()
+        or not pin.isdigit()
+    ):
+        return Response({
+            "message": "Invalid PIN format."
+        }, status=400)
+
+    if not device.check_admin_pin(pin):
+        return Response({
+            "verified": False,
+            "message": "Incorrect Admin PIN."
+        }, status=403)
+
+    return Response({
+        "verified": True,
+        "message": "Admin PIN verified successfully."
+    })

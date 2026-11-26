@@ -13,13 +13,16 @@ from rest_framework.response import Response
 from authentication.models import Staff
 from authentication.utils import is_management_user
 
-from .models import LeaveType, LeaveRequest
+from .models import LeaveType, LeaveRequest, LeavePolicy, LeaveBalance
 from .serializers import (
     LeaveTypeSerializer,
     LeaveRequestSerializer,
     LeaveReviewSerializer,
+    LeavePolicySerializer,
+    LeaveBalanceSerializer,
+    LeaveBalanceAdjustmentSerializer,
 )
-
+from .services import (ensure_balance,deduct_approved_leave,requested_days)
 
 VALID_STATUSES = {choice[0] for choice in LeaveRequest.STATUS_CHOICES}
 
@@ -72,6 +75,46 @@ def is_management(request):
 
 def bad_request(message):
     return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
+
+
+
+def require_management(request):
+    """
+    Check that the current user belongs to management
+    and has an active Staff profile.
+    """
+
+    staff, error_response = require_active_staff(request)
+
+    if error_response:
+        return None, error_response
+
+    if not is_management(request):
+        return None, Response(
+            {
+                "error": "Management permission required."
+            },
+            status=403
+        )
+
+    return staff, None
+
+
+def phase1_validation_response(exc):
+    """
+    Convert Django ValidationError into API response.
+    """
+
+    if hasattr(exc, "message_dict"):
+        data = exc.message_dict
+    else:
+        data = exc.messages
+
+    return Response(
+        {"error": data},
+        status=400
+    )
+
 
 
 def parse_date_param(request, name):
@@ -513,6 +556,26 @@ def review_leave_request(request, pk, new_status):
                 f"Current status: {leave_request.status}."
             )
 
+
+        
+        # PHASE 1 - DEDUCT BALANCE ON APPROVAL
+
+        if new_status == "approved":
+
+            try:
+                leave_request = (
+                    LeaveRequest.objects.select_related(
+                        "employee",
+                        "leave_type"
+                    ).get(pk=leave_request.pk)
+                )
+
+                deduct_approved_leave(leave_request)
+
+            except ValidationError as exc:
+                return phase1_validation_response(exc)
+
+
         leave_request.status = new_status
         leave_request.reviewed_by = staff
         leave_request.review_comment = review_comment
@@ -543,3 +606,364 @@ def approve_leave_request(request, pk):
 @permission_classes([IsAuthenticated])
 def reject_leave_request(request, pk):
     return review_leave_request(request, pk, "rejected")
+
+
+
+# =====================================================
+# PHASE 1 - LEAVE POLICY CRUD
+# =====================================================
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def leave_policies(request):
+
+    staff, err = require_management(request)
+
+    if err:
+        return err
+
+    # GET ALL POLICIES
+    if request.method == "GET":
+
+        policies = LeavePolicy.objects.filter(
+            company=staff.company
+        ).select_related("leave_type")
+
+        year = request.query_params.get("year")
+
+        if year:
+            try:
+                policies = policies.filter(year=int(year))
+            except ValueError:
+                return bad_request(
+                    "year must be an integer."
+                )
+
+        serializer = LeavePolicySerializer(
+            policies,
+            many=True
+        )
+
+        return Response(serializer.data)
+
+    # CREATE NEW POLICY
+    serializer = LeavePolicySerializer(
+        data=request.data,
+        context={"company": staff.company}
+    )
+
+    serializer.is_valid(raise_exception=True)
+
+    try:
+        with transaction.atomic():
+
+            policy = serializer.save(
+                company=staff.company
+            )
+
+            policy.full_clean()
+
+    except ValidationError as exc:
+        return phase1_validation_response(exc)
+
+    except IntegrityError:
+        return bad_request(
+            "Policy already exists."
+        )
+
+    return Response(
+        LeavePolicySerializer(policy).data,
+        status=201
+    )
+
+
+@api_view(["GET", "PATCH", "PUT", "DELETE"])
+@permission_classes([IsAuthenticated])
+def leave_policy_detail(request, pk):
+
+    staff, err = require_management(request)
+
+    if err:
+        return err
+
+    with transaction.atomic():
+
+        policy = get_object_or_404(
+            LeavePolicy.objects.select_for_update(),
+            pk=pk,
+            company=staff.company
+        )
+
+        # VIEW SINGLE POLICY
+        if request.method == "GET":
+
+            serializer = LeavePolicySerializer(policy)
+
+            return Response(serializer.data)
+
+        # PREVENT MODIFICATION AFTER ALLOCATION
+        balances_exist = LeaveBalance.objects.filter(
+            company=staff.company,
+            leave_type=policy.leave_type,
+            year=policy.year
+        ).exists()
+
+        if balances_exist:
+            return bad_request(
+                "Balances already exist for this policy year. "
+                "Reconcile balances before editing or deleting."
+            )
+
+        # DELETE POLICY
+        if request.method == "DELETE":
+
+            policy.delete()
+
+            return Response(status=204)
+
+        # UPDATE POLICY
+        serializer = LeavePolicySerializer(
+            policy,
+            data=request.data,
+            partial=(request.method == "PATCH"),
+            context={"company": staff.company}
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        try:
+
+            updated = serializer.save()
+
+            updated.full_clean()
+
+        except ValidationError as exc:
+            return phase1_validation_response(exc)
+
+        except IntegrityError:
+            return bad_request(
+                "Policy already exists."
+            )
+
+    return Response(
+        LeavePolicySerializer(updated).data
+    )
+
+
+
+# =====================================================
+# PHASE 1 - EMPLOYEE LEAVE BALANCE APIS
+# =====================================================
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def my_leave_balances(request):
+    """
+    Employee views their own leave balances.
+    """
+
+    staff, err = require_active_staff(request)
+
+    if err:
+        return err
+
+    year = request.query_params.get(
+        "year",
+        str(timezone.localdate().year)
+    )
+
+    try:
+        year = int(year)
+    except ValueError:
+        return bad_request(
+            "year must be an integer."
+        )
+
+    balances = LeaveBalance.objects.filter(
+        company=staff.company,
+        employee=staff,
+        year=year
+    ).select_related(
+        "employee",
+        "leave_type"
+    )
+
+    serializer = LeaveBalanceSerializer(
+        balances,
+        many=True
+    )
+
+    return Response(serializer.data)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def manage_leave_balances(request):
+    """
+    Management views all company leave balances.
+    Supports employee, leave type and year filters.
+    """
+
+    staff, err = require_management(request)
+
+    if err:
+        return err
+
+    balances = LeaveBalance.objects.filter(
+        company=staff.company
+    ).select_related(
+        "employee",
+        "leave_type"
+    )
+
+    for field in ("year", "employee", "leave_type"):
+
+        value = request.query_params.get(field)
+
+        if value:
+
+            try:
+                filter_field = (
+                    field if field == "year"
+                    else field + "_id"
+                )
+
+                balances = balances.filter(
+                    **{filter_field: int(value)}
+                )
+
+            except ValueError:
+                return bad_request(
+                    f"{field} must be an integer."
+                )
+
+    serializer = LeaveBalanceSerializer(
+        balances,
+        many=True
+    )
+
+    return Response(serializer.data)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def initialize_leave_balance(request):
+    """
+    Initialize balance using the active LeavePolicy.
+    """
+
+    staff, err = require_management(request)
+
+    if err:
+        return err
+
+    try:
+
+        employee_id = int(request.data["employee"])
+
+        leave_type_id = int(request.data["leave_type"])
+
+        year = int(request.data["year"])
+
+    except (KeyError, ValueError, TypeError):
+
+        return bad_request(
+            "employee, leave_type and year "
+            "are required integers."
+        )
+
+    # VERIFY EMPLOYEE BELONGS TO COMPANY
+    employee = get_object_or_404(
+        Staff,
+        pk=employee_id,
+        company=staff.company,
+        is_active=True
+    )
+
+    # VERIFY LEAVE TYPE BELONGS TO COMPANY
+    leave_type = get_object_or_404(
+        LeaveType,
+        pk=leave_type_id,
+        company=staff.company,
+        is_active=True
+    )
+
+    try:
+
+        with transaction.atomic():
+
+            balance = ensure_balance(
+                employee=employee,
+                leave_type=leave_type,
+                year=year
+            )
+
+    except ValidationError as exc:
+
+        return phase1_validation_response(exc)
+
+    serializer = LeaveBalanceSerializer(balance)
+
+    return Response(
+        serializer.data,
+        status=200
+    )
+
+
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def customize_leave_balance(request, pk):
+    """
+    Management adjusts individual employee allocation.
+    """
+
+    staff, err = require_management(request)
+
+    if err:
+        return err
+
+    serializer = LeaveBalanceAdjustmentSerializer(
+        data=request.data
+    )
+
+    serializer.is_valid(raise_exception=True)
+
+    with transaction.atomic():
+
+        balance = get_object_or_404(
+            LeaveBalance.objects.select_for_update(),
+            pk=pk,
+            company=staff.company
+        )
+
+        allocation = serializer.validated_data[
+            "allocated_days"
+        ]
+
+        # Prevent negative available balance.
+        if (
+            allocation + balance.carried_forward_days
+            < balance.used_days
+        ):
+            return bad_request(
+                "Allocation cannot be lower than "
+                "used days after carry-forward."
+            )
+
+        balance.allocated_days = allocation
+
+        balance.is_customized = True
+
+        balance.save(
+            update_fields=[
+                "allocated_days",
+                "is_customized",
+                "updated_at"
+            ]
+        )
+
+    return Response(
+        LeaveBalanceSerializer(balance).data
+    )

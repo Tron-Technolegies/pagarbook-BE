@@ -27,6 +27,89 @@ class LeaveType(models.Model):
     def __str__(self):
         return f"{self.name} - {self.company.name}"
 
+
+
+class LeavePolicy(models.Model):
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="leave_policies"
+    )
+
+    leave_type = models.ForeignKey(
+        LeaveType,
+        on_delete=models.PROTECT,
+        related_name="policies"
+    )
+
+    year = models.PositiveIntegerField()
+
+    allocated_days = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=0
+    )
+
+    carry_forward_enabled = models.BooleanField(default=False)
+
+    carry_forward_limit_days = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=0
+    )
+
+    effective_from = models.DateField()
+
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-year", "leave_type__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "leave_type", "year"],
+                name="unique_company_leave_policy_per_year"
+            )
+        ]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if (
+            self.company_id
+            and self.leave_type_id
+            and self.leave_type.company_id != self.company_id
+        ):
+            raise ValidationError({
+                "leave_type": "Leave type must belong to this company."
+            })
+
+        if self.allocated_days < 0:
+            raise ValidationError({
+                "allocated_days": "Allocated days cannot be negative."
+            })
+
+        if self.carry_forward_limit_days < 0:
+            raise ValidationError({
+                "carry_forward_limit_days":
+                    "Carry-forward limit cannot be negative."
+            })
+
+        if not self.carry_forward_enabled and self.carry_forward_limit_days > 0:
+            raise ValidationError({
+                "carry_forward_limit_days":
+                    "Carry-forward limit must be zero when carry-forward is disabled."
+            })
+
+    def __str__(self):
+        return (
+            f"{self.company.name} - "
+            f"{self.leave_type.name} - {self.year}"
+        )
+
+
 class LeaveBalance(models.Model):
     company = models.ForeignKey(
         Company,
@@ -62,6 +145,10 @@ class LeaveBalance(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    carried_forward_days = models.DecimalField(max_digits=6,decimal_places=2,default=0)
+
+    is_customized = models.BooleanField(default=False)
+
 
     class Meta:
         ordering = ["-year", "employee"]
@@ -72,9 +159,15 @@ class LeaveBalance(models.Model):
             )
         ]
 
+
     @property
     def available_days(self):
-        return self.allocated_days - self.used_days
+        return (
+            self.allocated_days
+            + self.carried_forward_days
+            - self.used_days
+        )
+
 
     def __str__(self):
         return (

@@ -21,6 +21,7 @@ from django.core.mail import send_mail
 from .models import Company, Staff
 from .serializers import StaffSerializer
 from .utils import company_or_error, is_management_user, validation_error
+from django.db import IntegrityError
 
 # ─── invitation helpers ────────────────────────────────────────────────
 
@@ -230,6 +231,7 @@ def staff_me(request):
 
 # ─────────────────────── staff CRUD ───────────────────────────
 
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def add_staff(request):
@@ -237,35 +239,100 @@ def add_staff(request):
     if err:
         return err
 
-
     if not is_management_user(request.user):
-        return Response({"message": "Permission denied. Management access required."}, status=403)
+        return Response(
+            {
+                "message": (
+                    "Permission denied. "
+                    "Management access required."
+                )
+            },
+            status=403
+        )
 
-    serializer = StaffSerializer(data=request.data, context={"company": company})
+    email = str(
+        request.data.get("email") or ""
+    ).strip().lower()
+
+    password = request.data.get("password", "")
+
+    if not email:
+        return Response(
+            {"message": "Employee email is required."},
+            status=400
+        )
+
+    if not password:
+        return Response(
+            {"message": "Employee password is required."},
+            status=400
+        )
+
+    try:
+        validate_password(password)
+    except ValidationError as exc:
+        return Response(
+            {"message": " ".join(exc.messages)},
+            status=400
+        )
+
+    if User.objects.filter(email__iexact=email).exists():
+        return Response(
+            {"message": "Email already registered."},
+            status=400
+        )
+
+    data = request.data.copy()
+    data["email"] = email
+    data.pop("password", None)
+
+    serializer = StaffSerializer(
+        data=data,
+        context={"company": company}
+    )
+
     if not serializer.is_valid():
         return validation_error(serializer)
 
-    staff = serializer.save(company=company)
+    try:
+        with transaction.atomic():
 
-    # Send invitation email if staff has an email address and no login yet
-    invite_sent = False
-    if staff.email and staff.user is None:
-        try:
-            token = _make_invite_token(staff.id)
-            _send_invite_email(staff, token)
-            invite_sent = True
-        except Exception:
-            # Email failure must not roll back staff creation
-            pass
+            user = User.objects.create_user(
+                username=email,
+                email=email,
+                password=password,
+                first_name=serializer.validated_data[
+                    "full_name"
+                ],
+                is_active=True
+            )
+
+            staff = serializer.save(
+                company=company,
+                user=user
+            )
+
+    except IntegrityError:
+        return Response(
+            {
+                "message": (
+                    "Could not create employee. "
+                    "Email or employee code may already exist."
+                )
+            },
+            status=400
+        )
 
     return Response(
         {
-            "message": "Staff added successfully",
+            "message": "Employee created successfully.",
             "data": StaffSerializer(staff).data,
-            "invite_sent": invite_sent,
+            "login_email": email,
+            "account_created": True
         },
-        status=201,
+        status=201
     )
+
 
 
 

@@ -18,6 +18,10 @@ load_dotenv()
 from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
+import os
+
+SECRET_KEY = os.getenv("SECRET_KEY")
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -187,6 +191,8 @@ REST_FRAMEWORK = {
 
     "DEFAULT_THROTTLE_RATES": {
         "device_auth": "60/min",
+        "login": "5/minute",
+        "admin_pin": "5/minute",
     },
 
     "DEFAULT_PAGINATION_CLASS":

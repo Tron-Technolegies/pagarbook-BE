@@ -6,6 +6,7 @@ from django.db import models
 from django.utils import timezone
 
 from authentication.models import Company
+from django.contrib.auth.hashers import make_password, check_password
 
 
 class Device(models.Model):
@@ -24,6 +25,8 @@ class Device(models.Model):
     device_key_hash = models.CharField(max_length=64, blank=True, default="", editable=False)
     key_rotated_at = models.DateTimeField(null=True, blank=True, editable=False)
     last_auth_at = models.DateTimeField(null=True, blank=True)
+    admin_pin_hash = models.CharField(max_length=255,blank=True,default="",editable=False)
+
 
     class Meta:
         ordering = ["name"]
@@ -53,3 +56,16 @@ class Device(models.Model):
         if not raw or not self.device_key_hash:
             return False
         return hmac.compare_digest(self.device_key_hash, self._hash_key(raw))
+
+
+    def set_admin_pin(self, pin):
+        self.admin_pin_hash = make_password(pin)
+        self.save(
+            update_fields=["admin_pin_hash", "updated_at"]
+        )
+
+    def check_admin_pin(self, pin):
+        if not self.admin_pin_hash or not pin:
+            return False
+
+        return check_password(pin, self.admin_pin_hash)

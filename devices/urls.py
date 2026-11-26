@@ -23,4 +23,6 @@ urlpatterns = [
     path('device/auth/', device_views.device_auth),
     path('device/employees/', device_views.device_employees),
     path('device/regenerate-key/<int:id>/', views.regenerate_device_key),
+    path('set-admin-pin/<int:id>/',views.set_admin_pin,name='set-admin-pin'),
+    path('verify-admin-pin/',device_views.verify_admin_pin,name='verify-admin-pin'),
 ]

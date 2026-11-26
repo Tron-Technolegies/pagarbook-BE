@@ -135,3 +135,47 @@ def regenerate_device_key(request, id):
         "device_id": device.device_id,
         "device_key": raw_key,
     })
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def set_admin_pin(request, id):
+    company, err = company_or_error(request)
+
+    if err:
+        return err
+
+    if not is_management_user(request.user):
+        return Response(
+            {"message": "Permission denied."},
+            status=403
+        )
+
+    device = Device.objects.filter(
+        company=company,
+        id=id
+    ).first()
+
+    if device is None:
+        return Response(
+            {"message": "Device not found."},
+            status=404
+        )
+
+    pin = request.data.get("pin")
+
+    if (
+        not isinstance(pin, str)
+        or len(pin) != 6
+        or not pin.isascii()
+        or not pin.isdigit()
+    ):
+        return Response(
+            {"message": "PIN must contain exactly 6 digits."},
+            status=400
+        )
+
+    device.set_admin_pin(pin)
+
+    return Response({
+        "message": "Admin PIN configured successfully."
+    })
