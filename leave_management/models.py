@@ -119,7 +119,7 @@ class LeaveBalance(models.Model):
 
     employee = models.ForeignKey(
         Staff,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="leave_balances"
     )
 

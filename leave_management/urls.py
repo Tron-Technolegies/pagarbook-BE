@@ -26,5 +26,6 @@ urlpatterns = [
     path("balances/",views.manage_leave_balances,name="manage-leave-balances"),
     path("balances/initialize/",views.initialize_leave_balance,name="initialize-leave-balance"),
     path("balances/<int:pk>/customize/",views.customize_leave_balance,name="customize-leave-balance"),
+    path('manage/leave_requests/cancel/<int:pk>/',views.management_cancel_leave_request,name='management-cancel-leave-request'),
 
 ]

@@ -6,20 +6,27 @@ from django.db import transaction
 
 from authentication.models import Company
 from .models import LeaveBalance, LeavePolicy
-
+from datetime import timedelta
 
 ZERO = Decimal("0.00")
 HALF = Decimal("0.50")
 
 
+
 def requested_days(leave_request):
     """
-    Calculate the number of leave days requested.
+    Calculate leave days excluding the company's weekly holiday.
 
-    Phase 1:
-    - Full-day leave: inclusive calendar days
-    - Half-day leave: 0.50
-    - Cross-year leave: must be split
+    Full-day leave:
+    - Excludes the configured weekly holiday.
+    - Counts all other calendar days.
+
+    Half-day leave:
+    - Counts as 0.50 days.
+    - Must be a single date.
+
+    Cross-year leave:
+    - Must be split into separate requests.
     """
 
     if leave_request.start_date.year != leave_request.end_date.year:
@@ -40,9 +47,32 @@ def requested_days(leave_request):
 
         return HALF
 
-    return Decimal(
-        (leave_request.end_date - leave_request.start_date).days + 1
+    company = leave_request.employee.company
+
+    attendance_settings = getattr(
+        company,
+        "attendance_settings",
+        None
     )
+
+    # Default to Sunday (6) if company settings don't exist.
+    weekly_holiday = (
+        attendance_settings.weekly_holiday
+        if attendance_settings
+        else 6
+    )
+
+    total_days = ZERO
+    current_date = leave_request.start_date
+
+    while current_date <= leave_request.end_date:
+
+        if current_date.weekday() != weekly_holiday:
+            total_days += Decimal("1.00")
+
+        current_date += timedelta(days=1)
+
+    return total_days
 
 
 def ensure_balance(employee, leave_type, year, start_date=None):
@@ -123,6 +153,13 @@ def deduct_approved_leave(leave_request):
     """
 
     days = requested_days(leave_request)
+    if days <= ZERO:
+        raise ValidationError({
+        "duration": (
+            "The selected leave period contains only weekly holidays. "
+            "No leave days can be requested."
+        )
+    })
 
     # Unpaid leave does not consume paid entitlement.
     if not leave_request.leave_type.is_paid:

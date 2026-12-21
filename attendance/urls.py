@@ -28,4 +28,6 @@ urlpatterns = [
     path("attendance/report/daily/", views.daily_attendance_report),
 
     path("device/attendance/sync/", sync_attendance, name="device-attendance-sync"),
+    path("settings/",views.company_attendance_settings,name="company-attendance-settings"), 
+
 ]

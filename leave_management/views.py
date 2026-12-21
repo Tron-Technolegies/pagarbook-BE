@@ -967,3 +967,82 @@ def customize_leave_balance(request, pk):
     return Response(
         LeaveBalanceSerializer(balance).data
     )
+
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def management_cancel_leave_request(request, pk):
+    """
+    Management cancels an approved leave request.
+    Restore the deducted paid leave balance.
+    """
+
+    staff, error_response = require_management(request)
+
+    if error_response:
+        return error_response
+
+    with transaction.atomic():
+
+        leave_request = get_object_or_404(
+            LeaveRequest.objects.select_for_update().select_related(
+                "employee",
+                "leave_type"
+            ),
+            pk=pk,
+            company=staff.company
+        )
+
+        if leave_request.status != "approved":
+            return bad_request(
+                "Only approved leave requests can be cancelled. "
+                f"Current status: {leave_request.status}."
+            )
+
+        # Restore balance only for paid leave.
+        if leave_request.leave_type.is_paid:
+
+            days = requested_days(leave_request)
+
+            balance = get_object_or_404(
+                LeaveBalance.objects.select_for_update(),
+                company=staff.company,
+                employee=leave_request.employee,
+                leave_type=leave_request.leave_type,
+                year=leave_request.start_date.year
+            )
+
+            if balance.used_days < days:
+                return bad_request(
+                    "Cannot restore leave balance. "
+                    "The recorded used balance is insufficient."
+                )
+
+            balance.used_days -= days
+
+            balance.save(
+                update_fields=["used_days", "updated_at"]
+            )
+
+        leave_request.status = "cancelled"
+        leave_request.reviewed_by = staff
+        leave_request.reviewed_at = timezone.now()
+
+        leave_request.save(
+            update_fields=[
+                "status",
+                "reviewed_by",
+                "reviewed_at",
+                "updated_at"
+            ]
+        )
+
+    return Response(
+        {
+            "message": "Approved leave cancelled successfully. "
+                       "Leave balance restored where applicable.",
+            "leave_request": LeaveRequestSerializer(leave_request).data
+        },
+        status=status.HTTP_200_OK
+    )

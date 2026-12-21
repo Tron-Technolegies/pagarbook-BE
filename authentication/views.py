@@ -336,6 +336,7 @@ def add_staff(request):
 
 
 
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def view_staff(request):
@@ -346,18 +347,24 @@ def view_staff(request):
     qs = Staff.objects.filter(company=company)
 
     search = request.query_params.get("search", "").strip()
+
     if search:
         qs = qs.filter(
             Q(full_name__icontains=search)
             | Q(employee_code__icontains=search)
             | Q(department__icontains=search)
+            | Q(designation__icontains=search)
         )
 
     is_active = request.query_params.get("is_active")
+
     if is_active in ("true", "false"):
         qs = qs.filter(is_active=(is_active == "true"))
 
-    return Response(StaffSerializer(qs, many=True).data)
+    return Response(
+        StaffSerializer(qs, many=True).data
+    )
+
 
 
 @api_view(["GET"])
@@ -382,6 +389,7 @@ def view_single_staff(request, id):
     return Response(StaffSerializer(staff).data)
 
 
+
 @api_view(["PUT", "PATCH"])
 @permission_classes([IsAuthenticated])
 def update_staff(request, id):
@@ -390,26 +398,41 @@ def update_staff(request, id):
         return err
 
     if not is_management_user(request.user):
-        return Response({"message": "Permission denied. Management access required."}, status=403)
+        return Response(
+            {"message": "Permission denied. Management access required."},
+            status=403
+        )
 
-    staff = Staff.objects.select_related("user").filter(company=company, id=id).first()
+    staff = Staff.objects.select_related("user").filter(
+        company=company,
+        id=id
+    ).first()
+
     if staff is None:
         return Response({"message": "Staff not found"}, status=404)
 
     serializer = StaffSerializer(
-        staff, data=request.data, partial=True, context={"company": company}
+        staff,
+        data=request.data,
+        partial=True,
+        context={"company": company}
     )
+
     if not serializer.is_valid():
         return validation_error(serializer)
 
     with transaction.atomic():
         staff = serializer.save()
-        if "is_active" in serializer.validated_data and staff.user is not None:
-            if staff.user.is_active != staff.is_active:
-                staff.user.is_active = staff.is_active
-                staff.user.save(update_fields=["is_active"])
 
-    return Response({"message": "Staff updated successfully", "data": StaffSerializer(staff).data})
+        if "is_active" in serializer.validated_data and staff.user_id:
+            staff.user.is_active = staff.is_active
+            staff.user.save(update_fields=["is_active"])
+
+    return Response({
+        "message": "Staff updated successfully",
+        "data": StaffSerializer(staff).data
+    })
+
 
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
@@ -419,21 +442,50 @@ def delete_staff(request, id):
         return err
 
     if not is_management_user(request.user):
-        return Response({"message": "Permission denied. Management access required."}, status=403)
+        return Response(
+            {"message": "Permission denied. Management access required."},
+            status=403
+        )
 
     staff = Staff.objects.filter(company=company, id=id).first()
+
     if staff is None:
         return Response({"message": "Staff not found"}, status=404)
+
     if staff.user_id is not None:
-        return Response({"message": "This staff has a login account and cannot be deleted"}, status=400)
+        return Response(
+            {"message": "This staff has a login account and cannot be deleted."},
+            status=400
+        )
+
     if staff.attendances.exists():
         return Response(
             {"message": "Cannot delete staff with existing attendance records. Deactivate the staff member instead."},
-            status=400,
+            status=400
+        )
+
+    if staff.leave_requests.exists():
+        return Response(
+            {"message": "Cannot delete staff with leave request history. Deactivate the staff member instead."},
+            status=400
+        )
+
+    if staff.reviewed_leave_requests.exists():
+        return Response(
+            {"message": "Cannot delete staff who has reviewed leave requests. Deactivate the staff member instead."},
+            status=400
+        )
+
+    if staff.leave_balances.exists():
+        return Response(
+            {"message": "Cannot delete staff with leave balance records. Deactivate the staff member instead."},
+            status=400
         )
 
     staff.delete()
+
     return Response({"message": "Staff deleted successfully"})
+
 
 # ─────────────────────── invitation / onboarding ──────────────────────
 
