@@ -1,26 +1,86 @@
-# Virtual Environment
+
+# ==================================
+# Virtual Environments
+# ==================================
 venv/
 env/
+.venv/
+ENV/
 
-# Environment Variables and Secrets
+# ==================================
+# Environment Variables & Secrets
+# ==================================
 .env
 .env.*
 !.env.example
 
-# Python
+# ==================================
+# Python Cache & Compiled Files
+# ==================================
 __pycache__/
 *.py[cod]
+*$py.class
+*.pyo
 
+# ==================================
 # Django
+# ==================================
 *.log
 db.sqlite3
+db.sqlite3-journal
+*.sqlite3
+
+# ==================================
+# Media & Uploaded Files
+# ==================================
 media/
+uploads/
+
+# ==================================
+# Static Files
+# ==================================
 staticfiles/
 
-# IDE
+# ==================================
+# Testing & Coverage
+# ==================================
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# ==================================
+# IDE & Editors
+# ==================================
 .vscode/
 .idea/
+*.swp
+*.swo
+*~
 
+# ==================================
 # Operating System
+# ==================================
 .DS_Store
 Thumbs.db
+desktop.ini
+
+# ==================================
+# Jupyter Notebook
+# ==================================
+.ipynb_checkpoints/
+
+# ==================================
+# Build & Distribution
+# ==================================
+build/
+dist/
+*.egg-info/
+
+# ==================================
+# Temporary Files
+# ==================================
+*.tmp
+*.bak
+*.orig
