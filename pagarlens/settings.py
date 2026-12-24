@@ -10,36 +10,60 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
-import os
-from datetime import time, timedelta
-from dotenv import load_dotenv
-load_dotenv()
 
+import os
 from pathlib import Path
+from datetime import time, timedelta
+
+from dotenv import load_dotenv
 from django.core.exceptions import ImproperlyConfigured
 
-import os
+load_dotenv()
 
-SECRET_KEY = os.getenv("SECRET_KEY")
-
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Security configuration
+SECRET_KEY = os.getenv("SECRET_KEY")
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+if not SECRET_KEY:
+    raise ImproperlyConfigured(
+        "SECRET_KEY must be configured in environment variables."
+    )
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv("DEBUG", "True").lower() in ("true", "1", "yes")
+DEBUG = os.getenv("DEBUG", "False").lower() in ("true", "1", "yes")
 
-ALLOWED_HOSTS = [
-    '*',
-    'localhost',
-    '127.0.0.1',
-    '10.0.2.2',
-    '192.168.1.100',
-    '192.168.31.20',
+# Allowed hosts
+allowed_hosts_raw = os.getenv("ALLOWED_HOSTS", "")
+
+if allowed_hosts_raw:
+    ALLOWED_HOSTS = [
+        host.strip()
+        for host in allowed_hosts_raw.split(",")
+        if host.strip()
+    ]
+elif DEBUG:
+    ALLOWED_HOSTS = [
+        "localhost",
+        "127.0.0.1",
+        "10.0.2.2",
+        "192.168.1.100",
+        "192.168.31.20",
+    ]
+else:
+    ALLOWED_HOSTS = []
+
+
+CORS_ALLOW_CREDENTIALS = True
+
+# CSRF trusted origins
+csrf_origins_raw = os.getenv("CSRF_TRUSTED_ORIGINS", "")
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in csrf_origins_raw.split(",")
+    if origin.strip()
 ]
+
 
 
 # Application definition
@@ -83,13 +107,14 @@ elif DEBUG:
     CORS_ALLOWED_ORIGINS = [
         "http://localhost:3000",
         "http://localhost:5173",
+        "http://localhost:514",
+        "http://localhost:5175",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:5173",
     ]
 else:
     CORS_ALLOWED_ORIGINS = []
 
-CORS_ALLOW_CREDENTIALS = True
 
 ROOT_URLCONF = 'pagarlens.urls'
 
@@ -114,6 +139,7 @@ WSGI_APPLICATION = 'pagarlens.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
@@ -121,7 +147,10 @@ DATABASES = {
         "USER": os.getenv("DB_USER"),
         "PASSWORD": os.getenv("DB_PASSWORD"),
         "HOST": os.getenv("DB_HOST"),
-        "PORT": os.getenv("DB_PORT"),
+        "PORT": os.getenv("DB_PORT", "5432"),
+        "OPTIONS": {
+            "sslmode": "require",
+        },
     }
 }
 
